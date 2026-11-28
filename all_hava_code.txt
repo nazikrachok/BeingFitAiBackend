@@ -1,0 +1,1443 @@
+package org.example.beingfiraibackend;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@SpringBootTest
+class BeingFirAiBackendApplicationTests {
+
+    @Test
+    void contextLoads() {
+    }
+
+}
+
+package org.example.beingfiraibackend.nutrition.service;
+
+import org.example.beingfiraibackend.identity.entity.User;
+import org.example.beingfiraibackend.identity.repository.UserRepository;
+import org.example.beingfiraibackend.nutrition.entity.Food;
+import org.example.beingfiraibackend.nutrition.entity.Meal;
+import org.example.beingfiraibackend.nutrition.entity.MealItem;
+import org.example.beingfiraibackend.nutrition.entity.MealType;
+import org.example.beingfiraibackend.nutrition.models.request.MealRequest;
+import org.example.beingfiraibackend.nutrition.models.response.MealResponse;
+import org.example.beingfiraibackend.nutrition.repository.FoodRepository;
+import org.example.beingfiraibackend.nutrition.repository.MealItemRepository;
+import org.example.beingfiraibackend.nutrition.repository.MealRepository;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class NutritionServiceTest {
+
+    @Mock
+    private MealRepository mealRepository;
+
+    @Mock
+    private FoodRepository foodRepository;
+
+    @Mock
+    private MealItemRepository mealItemRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @InjectMocks
+    private NutritionService nutritionService;
+
+    @Test
+    void createMeal_shouldSaveMeal() {
+        Long userId = 1L;
+        User user = new User();
+        MealRequest request = new MealRequest();
+
+        request.setUserId(userId);
+        request.setMealType(MealType.BREAKFAST);
+        request.setMealDate(LocalDateTime.now());
+        request.setDescription("Breakfast");
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        nutritionService.createMeal(request);
+
+        ArgumentCaptor<Meal> captor = ArgumentCaptor.forClass(Meal.class);
+        verify(mealRepository).save(captor.capture());
+
+        Meal savedMeal = captor.getValue();
+
+        assertSame(user, savedMeal.getUser());
+        assertEquals(MealType.BREAKFAST, savedMeal.getMealType());
+        assertEquals("Breakfast", savedMeal.getDescription());
+    }
+
+    @Test
+    void createMeal_shouldThrowWhenUserNotFound() {
+        Long userId = 1L;
+        MealRequest request = new MealRequest();
+        request.setUserId(userId);
+
+        when(userRepository.findById(userId)).thenReturn(Optional.empty());
+
+        assertThrows(
+                NoSuchElementException.class,
+                () -> nutritionService.createMeal(request)
+        );
+
+        verify(mealRepository, never()).save(any(Meal.class));
+    }
+
+    @Test
+    void getAllMeals_shouldReturnMealResponses() {
+        User user = new User();
+        Meal meal = new Meal();
+        meal.setUser(user);
+        meal.setMealType(MealType.BREAKFAST);
+
+        when(mealRepository.findAll()).thenReturn(List.of(meal));
+
+        List<MealResponse> result = nutritionService.getAllMeals();
+
+        assertEquals(1, result.size());
+        assertEquals(MealType.BREAKFAST, result.get(0).mealType());
+    }
+
+    @Test
+    void getMealById_shouldReturnMealWhenFound() {
+        Long mealId = 1L;
+        Long userId = 2L;
+
+        User user = new User();
+        Meal meal = new Meal();
+        meal.setUser(user);
+        meal.setMealType(MealType.BREAKFAST);
+
+        when(mealRepository.findByIdAndUser_Id(mealId, userId))
+                .thenReturn(Optional.of(meal));
+
+        MealResponse result = nutritionService.getMealById(mealId, userId);
+
+        assertNotNull(result);
+        assertEquals(MealType.BREAKFAST, result.mealType());
+
+        verify(mealRepository).findByIdAndUser_Id(mealId, userId);
+    }
+
+    @Test
+    void getMealById_shouldThrowWhenMealNotFound() {
+        Long mealId = 1L;
+        Long userId = 2L;
+
+        when(mealRepository.findByIdAndUser_Id(mealId, userId))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                NoSuchElementException.class,
+                () -> nutritionService.getMealById(mealId, userId)
+        );
+    }
+
+    @Test
+    void updateMeal_shouldUpdateExistingMeal() {
+        Long mealId = 1L;
+        Long userId = 2L;
+
+        Meal meal = new Meal();
+        meal.setMealType(MealType.BREAKFAST);
+        meal.setDescription("Old description");
+
+        MealRequest request = new MealRequest();
+        request.setUserId(userId);
+        request.setMealType(MealType.LUNCH);
+        request.setDescription("Updated description");
+
+        when(mealRepository.findByIdAndUser_Id(mealId, userId))
+                .thenReturn(Optional.of(meal));
+
+        nutritionService.updateMeal(mealId, request);
+
+        assertEquals(MealType.LUNCH, meal.getMealType());
+        assertEquals("Updated description", meal.getDescription());
+
+        verify(mealRepository).save(meal);
+    }
+
+    @Test
+    void updateMeal_shouldThrowWhenMealNotFound() {
+        Long mealId = 1L;
+        Long userId = 2L;
+
+        MealRequest request = new MealRequest();
+        request.setUserId(userId);
+
+        when(mealRepository.findByIdAndUser_Id(mealId, userId))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                NoSuchElementException.class,
+                () -> nutritionService.updateMeal(mealId, request)
+        );
+
+        verify(mealRepository, never()).save(any(Meal.class));
+    }
+
+    @Test
+    void deleteMeal_shouldDeleteExistingMeal() {
+        Long mealId = 1L;
+        Meal meal = new Meal();
+
+        when(mealRepository.findById(mealId)).thenReturn(Optional.of(meal));
+
+        nutritionService.deleteMeal(mealId);
+
+        verify(mealRepository).delete(meal);
+    }
+
+    @Test
+    void deleteMeal_shouldThrowWhenMealNotFound() {
+        Long mealId = 1L;
+
+        when(mealRepository.findById(mealId)).thenReturn(Optional.empty());
+
+        assertThrows(
+                NoSuchElementException.class,
+                () -> nutritionService.deleteMeal(mealId)
+        );
+
+        verify(mealRepository, never()).delete(any(Meal.class));
+    }
+
+    @Test
+    void addFood_shouldSaveMealItem() {
+        Long mealId = 1L;
+        Long foodId = 2L;
+        BigDecimal quantity = new BigDecimal("150.00");
+
+        Meal meal = new Meal();
+        Food food = new Food();
+
+        when(mealRepository.findById(mealId)).thenReturn(Optional.of(meal));
+        when(foodRepository.findById(foodId)).thenReturn(Optional.of(food));
+
+        nutritionService.addFood(mealId, foodId, quantity);
+
+        ArgumentCaptor<MealItem> captor = ArgumentCaptor.forClass(MealItem.class);
+        verify(mealItemRepository).save(captor.capture());
+
+        MealItem savedItem = captor.getValue();
+
+        assertSame(meal, savedItem.getMeal());
+        assertSame(food, savedItem.getFood());
+        assertEquals(quantity, savedItem.getQuantityGrams());
+    }
+
+    @Test
+    void addFood_shouldThrowWhenMealNotFound() {
+        Long mealId = 1L;
+        Long foodId = 2L;
+
+        when(mealRepository.findById(mealId)).thenReturn(Optional.empty());
+
+        assertThrows(
+                NoSuchElementException.class,
+                () -> nutritionService.addFood(
+                        mealId, foodId, new BigDecimal("100")
+                )
+        );
+
+        verify(mealItemRepository, never()).save(any(MealItem.class));
+    }
+
+    @Test
+    void addFood_shouldThrowWhenFoodNotFound() {
+        Long mealId = 1L;
+        Long foodId = 2L;
+
+        when(mealRepository.findById(mealId))
+                .thenReturn(Optional.of(new Meal()));
+
+        when(foodRepository.findById(foodId))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                NoSuchElementException.class,
+                () -> nutritionService.addFood(
+                        mealId, foodId, new BigDecimal("100")
+                )
+        );
+
+        verify(mealItemRepository, never()).save(any(MealItem.class));
+    }
+
+    @Test
+    void addFood_shouldThrowWhenQuantityIsZeroOrNegative() {
+        Long mealId = 1L;
+        Long foodId = 2L;
+
+        when(mealRepository.findById(mealId))
+                .thenReturn(Optional.of(new Meal()));
+
+        when(foodRepository.findById(foodId))
+                .thenReturn(Optional.of(new Food()));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> nutritionService.addFood(
+                        mealId, foodId, BigDecimal.ZERO
+                )
+        );
+
+        verify(mealItemRepository, never()).save(any(MealItem.class));
+    }
+}
+package org.example.beingfiraibackend.identity.repository;
+
+import org.example.beingfiraibackend.identity.entity.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+public interface UserRepository extends JpaRepository<User,Long> {
+    Optional<User> findByEmail(String email);
+
+    boolean existsByEmail(String email);
+}
+package org.example.beingfiraibackend.identity.config;
+
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.security.JwtAuthenticationToken;
+import org.example.beingfiraibackend.identity.security.JwtAuthentificationProvider;
+import org.example.beingfiraibackend.identity.security.TokenFilter;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.authentication.configurers.userdetails.DaoAuthenticationConfigurer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.client.endpoint.NimbusJwtClientAuthenticationParametersConverter;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+
+@Configuration
+@EnableWebSecurity
+@RequiredArgsConstructor
+public class SecurityConfig {
+    private final UserService userService;
+    private final TokenFilter tokenFilter;
+
+    @Bean
+    public DaoAuthenticationProvider authenticationProvider(
+            PasswordEncoder passwordEncoder
+    ) {
+        DaoAuthenticationProvider provider =
+                new DaoAuthenticationProvider(userService);
+
+        provider.setPasswordEncoder(passwordEncoder);
+
+        return provider;
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(
+            DaoAuthenticationProvider authenticationProvider
+    ) {
+        return new ProviderManager(authenticationProvider);
+    }
+
+    @Bean
+    public SecurityFilterChain filterChain(
+            HttpSecurity http,
+            DaoAuthenticationProvider provider
+    ) throws Exception {
+        http
+                .csrf(AbstractHttpConfigurer::disable)
+                .cors(cors -> cors.configurationSource(request ->
+                        new CorsConfiguration().applyPermitDefaultValues()))
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint(
+                                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers("/auth/**").permitAll()
+                        .requestMatchers("/secured/user").fullyAuthenticated()
+                        .anyRequest().authenticated())
+                .authenticationProvider(provider)
+                .addFilterBefore(
+                        tokenFilter,
+                        UsernamePasswordAuthenticationFilter.class
+                );
+
+        return http.build();
+    }
+}package org.example.beingfiraibackend.identity.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@Configuration
+public class PasswordConfig {
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+}
+package org.example.beingfiraibackend.identity.security;
+
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+@RequiredArgsConstructor
+@Component
+public class TokenFilter extends OncePerRequestFilter {
+    private final JwtCore jwtCore;
+    private final UserService userService;
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+        String jwt = null;
+        String email = null;
+        UserDetails userDetails = null;
+        UsernamePasswordAuthenticationToken auth = null;
+
+        try {
+            String headerAuth = request.getHeader("Authorization");
+            if (headerAuth != null && headerAuth.startsWith("Bearer ")) {
+                jwt = headerAuth.substring(7);
+            }
+            if (jwt != null) {
+                try {
+                    email = jwtCore.getEmailFromJwt(jwt);
+                } catch (ExpiredJwtException e) {
+                    SecurityContextHolder.clearContext();
+                }
+                if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                    userDetails = userService.loadUserByUsername(email);
+                    auth = new UsernamePasswordAuthenticationToken(
+                            userDetails,
+                            null,
+                            userDetails.getAuthorities()
+                    );
+                    SecurityContextHolder.getContext().setAuthentication(auth);
+                }
+            }
+        } catch (JwtException | IllegalArgumentException e) {
+            SecurityContextHolder.clearContext();
+        } catch (UsernameNotFoundException e) {
+            SecurityContextHolder.clearContext();
+        }
+        filterChain.doFilter(request, response);
+    }
+}
+package org.example.beingfiraibackend.identity.security;
+
+import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Component;
+import io.jsonwebtoken.Jwts;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+
+@Component
+public class JwtCore {
+    @Value(value = "${security.app.secret}")
+    private String secret;
+    @Value(value = "${security.app.lifetime}")
+    private int lifetime;
+
+    private SecretKey getSigningKey() {
+        return Keys.hmacShaKeyFor(
+                secret.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    public String generateToken(Authentication authentication) {
+        Date now = new Date();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        return Jwts.builder().subject(userDetails.getEmail()).issuedAt(now)
+                .expiration(new Date(now.getTime()+lifetime))
+                .signWith(getSigningKey(),Jwts.SIG.HS256)
+                .compact();
+    }
+
+    public String getEmailFromJwt(String jwt) {
+        return Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(jwt).getPayload().getSubject();
+    }
+}
+    package org.example.beingfiraibackend.identity.security;
+
+    import io.jsonwebtoken.JwtException;
+    import lombok.RequiredArgsConstructor;
+    import org.example.beingfiraibackend.identity.service.UserService;
+    import org.jspecify.annotations.Nullable;
+    import org.springframework.security.authentication.*;
+    import org.springframework.security.core.Authentication;
+    import org.springframework.security.core.AuthenticationException;
+    import org.springframework.security.core.userdetails.UserDetails;
+    import org.springframework.security.core.userdetails.UsernameNotFoundException;
+    import org.springframework.stereotype.Component;
+
+    import java.lang.Object;
+
+//    @Component
+    @RequiredArgsConstructor
+    public class JwtAuthentificationProvider implements AuthenticationProvider {
+
+        private final JwtCore jwtCore;
+        private final UserService userService;
+
+
+        @Override
+        public @Nullable Authentication authenticate(Authentication authentication) throws AuthenticationException {
+            if (!(authentication instanceof JwtAuthenticationToken)){
+                throw new BadCredentialsException("Unsupported authentification token");
+            }
+            Object credentials = authentication.getCredentials();
+
+            if (!(credentials instanceof String auth) || auth.isBlank()) {
+                throw new BadCredentialsException("Invalid JWT");
+            }
+            String email;
+            try {
+                email = jwtCore.getEmailFromJwt(auth);
+            } catch (JwtException | IllegalArgumentException e) {
+                throw new BadCredentialsException("Bad Credential", e);
+            }
+            UserDetails user = null;
+            try {
+                user = userService.loadUserByUsername(email);
+            } catch (UsernameNotFoundException e) {
+                throw new BadCredentialsException("Bad Credentials",e);
+            }
+
+            if (!user.isEnabled()) {
+                throw new DisabledException("User account is disabled");
+            }
+            if (!user.isAccountNonLocked()) {
+                throw new LockedException("User account is locked");
+            }
+            if (!user.isAccountNonExpired()) {
+                throw new AccountExpiredException("User account is expired");
+            }
+
+            return new JwtAuthenticationToken(user, user.getAuthorities());
+        }
+
+        @Override
+        public boolean supports(Class<?> authentication) {
+            return JwtAuthenticationToken.class.isAssignableFrom(authentication);
+        }
+    }
+package org.example.beingfiraibackend.identity.security;
+
+import java.util.Collections;
+import org.jspecify.annotations.Nullable;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+
+public class JwtAuthenticationToken extends AbstractAuthenticationToken {
+
+    private final Object principal;
+    private final String token;
+
+    public JwtAuthenticationToken(String token) {
+        super(Collections.emptyList());
+        this.token = token;
+        this.principal=null;
+    }
+
+    public JwtAuthenticationToken(
+            UserDetails userDetails,
+            Collection<? extends GrantedAuthority> authorities
+    ) {
+        super(authorities);
+        this.principal = userDetails;
+        this.token=null;
+        super.setAuthenticated(true);
+    }
+
+    @Override
+    public @Nullable Object getCredentials() {
+        return token;
+    }
+
+    @Override
+    public @Nullable Object getPrincipal() {
+        return principal;
+    }
+
+    @Override
+    public void setAuthenticated(boolean authenticated) {
+        if(authenticated){
+            throw new IllegalArgumentException(
+                    "Cannot set token to trusted - use constructor instead"
+            );
+        }
+        super.setAuthenticated(false);
+    }
+}
+package org.example.beingfiraibackend.identity.security;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import org.example.beingfiraibackend.identity.entity.User;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+import java.util.List;
+
+@AllArgsConstructor
+@Getter
+public class UserDetailsImpl implements UserDetails {
+
+    private Long id;
+    private String email;
+    private String password;
+    private boolean enabled;
+
+    public static UserDetailsImpl build(User user) {
+        return new UserDetailsImpl(
+                user.getId(),
+                user.getEmail(),
+                user.getPassword(),
+                user.isEnabled()
+        );
+    }
+
+
+    @Override
+    public Collection<? extends GrantedAuthority> getAuthorities() {
+        return List.of();
+    }
+
+    @Override
+    public String getUsername() {
+        return email;
+    }
+
+    @Override
+    public boolean isAccountNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isAccountNonLocked() {
+        return true;
+    }
+
+    @Override
+    public boolean isCredentialsNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return enabled;
+    }
+}
+package org.example.beingfiraibackend.identity.entity;
+
+
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Setter
+@Getter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+@Entity
+@Table(name = "users")
+public class User {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(unique = true,nullable = false)
+    private String email;
+
+    @Column(name = "password_hash",nullable = false)
+    private String password;
+
+    @Column(name = "first_name")
+    private String firstname;
+
+    @Column(name = "last_name")
+    private String lastname;
+
+    private boolean enabled;
+
+}
+package org.example.beingfiraibackend.identity.models.response;
+
+public record UserResponse(
+        Long id,
+        String email,
+        String first_name,
+        String last_name,
+        boolean enabled
+) {
+}
+package org.example.beingfiraibackend.identity.models.request;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+@Data
+public class SignInRequest {
+    @NotBlank
+    @Email
+    private String email;
+    @NotBlank
+    @Size(min = 8, max = 64)
+    private String password;
+}
+package org.example.beingfiraibackend.identity.models.request;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public record CreateUserRequest(
+        @NotBlank
+        @Email
+        String email,
+
+        @NotBlank
+        @Size(min = 8,max = 72)
+        String password,
+
+        @NotBlank
+        @Size(max = 100)
+        String first_name,
+
+        @NotBlank
+        @Size(max = 100)
+        String last_name
+) {}package org.example.beingfiraibackend.identity.models.request;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+@Data
+public class SignUpRequest {
+    @NotBlank
+    @Email
+    private String email;
+    @NotBlank
+    @Size(min = 8, max = 64)
+    private String password;
+}
+package org.example.beingfiraibackend.identity.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.security.Principal;
+
+@RestController
+@RequestMapping("/secured")
+public class MainSecurityController {
+
+
+    @GetMapping("/user")
+    public String userAccess(Principal principal) {
+        if(principal==null){
+            return null;
+        }
+        return principal.getName();
+    }
+}
+package org.example.beingfiraibackend.identity.controller;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.models.request.SignInRequest;
+import org.example.beingfiraibackend.identity.models.request.SignUpRequest;
+import org.example.beingfiraibackend.identity.security.JwtCore;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/auth")
+@RequiredArgsConstructor
+public class SecurityController {
+    private final AuthenticationManager authenticationManager;
+    private final JwtCore jwtCore;
+    private final UserService userService;
+
+    @PostMapping("/signup")
+    public ResponseEntity<?> signUp(@Valid @RequestBody SignUpRequest request) {
+        userService.register(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body("User registered successfully");
+    }
+
+    @PostMapping("/signin")
+    public ResponseEntity<?> signIn(@Valid @RequestBody SignInRequest request) {
+        Authentication authentication = null;
+        try {
+            authentication = authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(request.getEmail(),request.getPassword()));
+//            SecurityContextHolder.getContext().setAuthentication(authentication);
+            String jwt = jwtCore.generateToken(authentication);
+            return ResponseEntity.ok(jwt);
+        } catch (AuthenticationException e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid email or password");
+        }
+    }
+
+}
+package org.example.beingfiraibackend.identity.controller;
+
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.models.response.UserResponse;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/users")
+@RequiredArgsConstructor
+public class UserController {
+    private final UserService userService;
+
+    @GetMapping
+    public ResponseEntity<List<UserResponse>> getAllUsers() {
+        return ResponseEntity.ok(userService.getAllUsers());
+    }
+
+//    @PostMapping
+//    public ResponseEntity<UserResponse> saveNewUser(
+//            @Valid @RequestBody CreateUserRequest request
+//    ) {
+//        UserResponse user = userService.createUser(request);
+//        return ResponseEntity.status(HttpStatus.CREATED).body(user);
+//    }
+}
+package org.example.beingfiraibackend.identity.service;
+
+
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.models.response.UserResponse;
+import org.example.beingfiraibackend.identity.entity.User;
+import org.example.beingfiraibackend.identity.models.request.SignUpRequest;
+import org.example.beingfiraibackend.identity.repository.UserRepository;
+import org.example.beingfiraibackend.identity.security.UserDetailsImpl;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.Locale;
+
+@Service
+@RequiredArgsConstructor
+public class UserService implements UserDetailsService {
+
+    private final UserRepository repository;
+    private final PasswordEncoder passwordEncoder;
+
+
+    public List<UserResponse> getAllUsers() {
+        return repository.findAll()
+                .stream()
+                .map( user -> new UserResponse(
+                        user.getId(),
+                        user.getEmail(),
+                        user.getFirstname(),
+                        user.getLastname(),
+                        user.isEnabled()
+                ))
+                .toList();
+    }
+
+//    public UserResponse createUser(CreateUserRequest request) {
+//        if (repository.existsByEmail(request.email())) {
+//            throw new ResponseStatusException(
+//                    HttpStatus.CONFLICT,"User with this email already exists"
+//            );
+//        }
+//        User user = new User();
+//        user.setEmail(request.email());
+//        user.setPassword(
+//                passwordEncoder.encode(request.password())
+//        );
+//        user.setFirstname(request.first_name());
+//        user.setLastname(request.last_name());
+//
+//        User savedUser = repository.save(user);
+//
+//        return new UserResponse(
+//                savedUser.getId(),
+//                savedUser.getEmail(),
+//                savedUser.getFirstname(),
+//                savedUser.getLastname(),
+//                savedUser.isEnabled()
+//        );
+//    }
+
+    @Override
+    public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
+        User user = repository.findByEmail(email).orElseThrow(() -> new UsernameNotFoundException(
+                String.format("User with email '%s' not found",email)
+        ));
+        return UserDetailsImpl.build(user);
+    }
+
+    public void register(SignUpRequest request) {
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        if(repository.existsByEmail(email)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"User with this email already exists");
+        }
+        User user = new User();
+        user.setEmail(email);
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
+        user.setEnabled(true);
+
+        repository.save(user);
+    }
+}
+package org.example.beingfiraibackend;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class BeingFirAiBackendApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(BeingFirAiBackendApplication.class, args);
+    }
+
+}
+package org.example.beingfiraibackend.common.exception;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDateTime;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> handleResponseStatusException(
+            ResponseStatusException exception,
+            HttpServletRequest request
+    ) {
+        String path = request.getRequestURI();
+        String queryString = request.getQueryString();
+        String fullPath = (queryString != null) ? path + "?" + queryString : path;
+        ErrorResponse response = new ErrorResponse(LocalDateTime.now(), exception.getStatusCode().value(), exception.getStatusCode().toString(), exception.getReason(), fullPath);
+        return ResponseEntity.status(exception.getStatusCode()).body(response);
+    }
+}
+package org.example.beingfiraibackend.common.exception;
+
+import lombok.Setter;
+import org.springframework.http.HttpStatus;
+
+import java.time.LocalDateTime;
+
+public record ErrorResponse(
+        LocalDateTime timestamp,
+        int status,
+        String reason,
+        String message,
+        String path
+) {
+    public static ErrorResponse of(HttpStatus status, String message, String path) {
+        return new ErrorResponse(
+                LocalDateTime.now(),
+                status.value(),
+                status.getReasonPhrase(),
+                message,
+                path
+        );
+    }
+}
+package org.example.beingfiraibackend.nutrition.repository;
+
+import org.example.beingfiraibackend.nutrition.entity.Meal;
+import org.example.beingfiraibackend.nutrition.models.response.MealResponse;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface MealRepository extends JpaRepository<Meal,Long> {
+    Optional<Meal> findByIdAndUser_Id(Long mealId, Long userId);
+
+    List<Meal> findAllByUser_Id(Long userId);
+}
+package org.example.beingfiraibackend.nutrition.repository;
+
+import org.example.beingfiraibackend.nutrition.entity.Food;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface FoodRepository extends JpaRepository<Food,Long> {
+}
+package org.example.beingfiraibackend.nutrition.repository;
+
+import org.example.beingfiraibackend.nutrition.entity.MealItem;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface MealItemRepository extends JpaRepository<MealItem,Long> {
+}
+package org.example.beingfiraibackend.nutrition.entity;
+
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.math.BigDecimal;
+
+@Setter
+@Getter
+@NoArgsConstructor
+@Entity
+@Table(name = "meal_items")
+public class MealItem {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "meal_id",nullable = false)
+    private Meal meal;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "food_id",nullable = false)
+    private Food food;
+
+    @Column(name = "quantity_grams",nullable = false)
+    private BigDecimal quantityGrams;
+}
+package org.example.beingfiraibackend.nutrition.entity;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+@Setter
+@Getter
+@NoArgsConstructor
+@Entity
+@Table(name = "foods")
+public class Food {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false,name = "food_name")
+    private String name;
+
+    @Column(name = "brand")
+    private String brand;
+
+    @Column(nullable = false,name = "calories_per_100g")
+    private BigDecimal caloriesPer100g;
+
+    @Column(nullable = false,name = "protein_per_100g")
+    private String proteinPer100g;
+
+    @Column(nullable = false,name = "fat_per_100g")
+    private String fatPer100g;
+
+    @Column(nullable = false,name = "carbs_per_100g")
+    private String carbsPer100g;
+
+    @Column(name = "created_at",nullable = false)
+    private LocalDateTime created_at;
+}
+package org.example.beingfiraibackend.nutrition.entity;
+
+public enum MealType {
+    BREAKFAST, LUNCH, DINNER, SNACK
+}
+package org.example.beingfiraibackend.nutrition.entity;
+
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.example.beingfiraibackend.identity.entity.User;
+
+import java.time.LocalDateTime;
+
+@Setter
+@Getter
+@NoArgsConstructor
+@Entity
+@Table(name = "meals")
+public class Meal {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id",nullable = false)
+    private User user;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "meal_type",nullable = false,length = 30)
+    private MealType mealType;
+
+    @Column(name = "meal_date", nullable = false)
+    private LocalDateTime mealDate;
+
+    @Column(name = "meal_description")
+    private String description;
+
+    @Column(name = "created_at", nullable = false)
+    private LocalDateTime createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+}
+package org.example.beingfiraibackend.nutrition.models.response;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+public record FoodResponse (
+        Long id,
+        String name,
+        String brand,
+        BigDecimal caloriesPer100g,
+        String proteinPer100g,
+        String fatPer100g,
+        String carbsPer100g,
+        LocalDateTime created_at
+)
+{}
+
+package org.example.beingfiraibackend.nutrition.models.response;
+
+import org.example.beingfiraibackend.nutrition.entity.MealType;
+
+import java.time.LocalDateTime;
+
+public record MealResponse(
+        Long id,
+        Long userId,
+        MealType mealType,
+        LocalDateTime mealDate,
+        String description,
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt
+) {}
+package org.example.beingfiraibackend.nutrition.models.response;
+
+import jakarta.persistence.*;
+import org.example.beingfiraibackend.nutrition.entity.Food;
+import org.example.beingfiraibackend.nutrition.entity.Meal;
+
+import java.math.BigDecimal;
+
+public record MealItemResponse(
+        Long id,
+        Meal meal,
+        Food food,
+        BigDecimal quantityGrams
+) {
+}
+
+package org.example.beingfiraibackend.nutrition.models.request;
+
+import jakarta.validation.constraints.FutureOrPresent;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import lombok.Data;
+import org.example.beingfiraibackend.nutrition.entity.MealType;
+
+import java.time.LocalDateTime;
+
+@Data
+public class MealRequest {
+    @NotNull
+    @Positive
+    private Long userId;
+    @NotNull
+    private MealType mealType;
+    @NotNull
+    @FutureOrPresent
+    private LocalDateTime mealDate;
+    private String description;
+}
+
+package org.example.beingfiraibackend.nutrition.service;
+
+import jakarta.transaction.Transactional;
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.entity.User;
+import org.example.beingfiraibackend.identity.repository.UserRepository;
+import org.example.beingfiraibackend.nutrition.entity.Food;
+import org.example.beingfiraibackend.nutrition.entity.Meal;
+import org.example.beingfiraibackend.nutrition.entity.MealItem;
+import org.example.beingfiraibackend.nutrition.models.request.MealRequest;
+import org.example.beingfiraibackend.nutrition.models.response.FoodResponse;
+import org.example.beingfiraibackend.nutrition.models.response.MealItemResponse;
+import org.example.beingfiraibackend.nutrition.models.response.MealResponse;
+import org.example.beingfiraibackend.nutrition.repository.FoodRepository;
+import org.example.beingfiraibackend.nutrition.repository.MealItemRepository;
+import org.example.beingfiraibackend.nutrition.repository.MealRepository;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+
+@Service
+@RequiredArgsConstructor
+public class NutritionService {
+
+    private final MealRepository mealRepository;
+    private final FoodRepository foodRepository;
+    private final MealItemRepository mealItemRepository;
+    private final UserRepository userRepository;
+
+    public List<MealResponse> getAllMeals() {
+        return mealRepository.findAll()
+                .stream()
+                .map(meal -> new MealResponse(
+                        meal.getId(),
+                        meal.getUser().getId(),
+                        meal.getMealType(),
+                        meal.getMealDate(),
+                        meal.getDescription(),
+                        meal.getCreatedAt(),
+                        meal.getUpdatedAt()
+                ))
+                .toList();
+    }
+
+    public List<FoodResponse> getAllFoods() {
+        return foodRepository.findAll()
+                .stream()
+                .map(food -> new FoodResponse(
+                        food.getId(),
+                        food.getName(),
+                        food.getBrand(),
+                        food.getCaloriesPer100g(),
+                        food.getProteinPer100g(),
+                        food.getFatPer100g(),
+                        food.getCarbsPer100g(),
+                        food.getCreated_at()
+                ))
+                .toList();
+    }
+
+    public List<MealItemResponse> getAllMealItems() {
+        return mealItemRepository.findAll()
+                .stream()
+                .map(mealItem -> new MealItemResponse(
+                        mealItem.getId(),
+                        mealItem.getMeal(),
+                        mealItem.getFood(),
+                        mealItem.getQuantityGrams()
+                ))
+                .toList();
+    }
+
+    public MealResponse getMealById(Long mealId, Long userId) {
+        Meal meal = mealRepository.findByIdAndUser_Id(mealId, userId)
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Meal not found with id: " + mealId
+                ));
+
+        return new MealResponse(
+                meal.getId(),
+                meal.getUser().getId(),
+                meal.getMealType(),
+                meal.getMealDate(),
+                meal.getDescription(),
+                meal.getCreatedAt(),
+                meal.getUpdatedAt()
+        );
+    }
+
+    public void createMeal(MealRequest request) {
+        User user = userRepository.findById(request.getUserId())
+                .orElseThrow(() -> new NoSuchElementException(
+                        "User not found with id: " + request.getUserId()
+                ));
+
+        Meal meal = new Meal();
+        meal.setUser(user);
+        meal.setMealType(request.getMealType());
+        meal.setMealDate(request.getMealDate());
+
+        if (request.getDescription() != null
+                && !request.getDescription().isBlank()) {
+            meal.setDescription(request.getDescription());
+        }
+
+        mealRepository.save(meal);
+    }
+
+    @Transactional
+    public void updateMeal(Long mealId, MealRequest request) {
+        Meal meal = mealRepository.findByIdAndUser_Id(
+                        mealId,
+                        request.getUserId()
+                )
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Meal not found with id: " + mealId
+                ));
+
+        if (request.getMealType() != null) {
+            meal.setMealType(request.getMealType());
+        }
+
+        if (request.getMealDate() != null) {
+            meal.setMealDate(request.getMealDate());
+        }
+
+        if (request.getDescription() != null) {
+            meal.setDescription(request.getDescription().isBlank()
+                    ? null
+                    : request.getDescription());
+        }
+
+        mealRepository.save(meal);
+    }
+
+    public void deleteMeal(Long mealId) {
+        Meal meal = mealRepository.findById(mealId)
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Meal not found with id: " + mealId
+                ));
+
+        mealRepository.delete(meal);
+    }
+
+    public void addFood(
+            Long mealId,
+            Long foodId,
+            BigDecimal quantityGrams
+    ) {
+        Meal meal = mealRepository.findById(mealId)
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Meal not found with id: " + mealId
+                ));
+
+        Food food = foodRepository.findById(foodId)
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Food not found with id: " + foodId
+                ));
+
+        if (quantityGrams == null
+                || quantityGrams.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException(
+                    "Quantity must be greater than zero"
+            );
+        }
+
+        MealItem mealItem = new MealItem();
+        mealItem.setMeal(meal);
+        mealItem.setFood(food);
+        mealItem.setQuantityGrams(quantityGrams);
+
+        mealItemRepository.save(mealItem);
+    }
+}

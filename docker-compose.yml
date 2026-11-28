@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: beingfitai
+    environment:
+      POSTGRES_DB: beingfitai_database
+      POSTGRES_USER: raknazar
+      POSTGRES_PASSWORD: 47789555n
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:
+

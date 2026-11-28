@@ -1,0 +1,751 @@
+package org.example.beingfiraibackend;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@SpringBootTest
+class BeingFirAiBackendApplicationTests {
+
+    @Test
+    void contextLoads() {
+    }
+
+}
+package org.example.beingfiraibackend.identity.repository;
+
+import org.example.beingfiraibackend.identity.entity.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+public interface UserRepository extends JpaRepository<User,Long> {
+    Optional<User> findByEmail(String email);
+
+    boolean existsByEmail(String email);
+}
+package org.example.beingfiraibackend.identity.config;
+
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.security.TokenFilter;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.authentication.configurers.userdetails.DaoAuthenticationConfigurer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+
+@Configuration
+@EnableWebSecurity
+@RequiredArgsConstructor
+public class SecurityConfig {
+    private final UserService userService;
+    private final TokenFilter tokenFilter;
+
+    @Bean
+    public AuthenticationProvider authenticationProvider(
+            PasswordEncoder passwordEncoder
+    ) {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userService);
+        provider.setPasswordEncoder(passwordEncoder);
+        return provider;
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(AuthenticationConfiguration authenticationConfiguration) throws Exception {
+        return authenticationConfiguration.getAuthenticationManager();
+    }
+
+    @Bean
+    public SecurityFilterChain filterChain(
+            HttpSecurity http,
+            AuthenticationProvider provider
+    ) throws Exception {
+        http
+                .csrf(AbstractHttpConfigurer::disable)
+                .cors(httpSecurityCorsConfigurer ->
+                        httpSecurityCorsConfigurer.configurationSource(request ->
+                                new CorsConfiguration().applyPermitDefaultValues())
+                )
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
+                )
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                )
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers("/auth/**").permitAll()
+                        .requestMatchers("/secured/user").fullyAuthenticated()
+                        .anyRequest().authenticated()
+                )
+                .authenticationProvider(provider)
+                .addFilterBefore(tokenFilter, UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+}package org.example.beingfiraibackend.identity.config;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+
+@Configuration
+@EnableWebSecurity
+public class IdentityConfig {
+
+}
+package org.example.beingfiraibackend.identity.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@Configuration
+public class PasswordConfig {
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+}
+package org.example.beingfiraibackend.identity.security;
+
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+@RequiredArgsConstructor
+@Component
+public class TokenFilter extends OncePerRequestFilter {
+    private final JwtCore jwtCore;
+    private final UserService userService;
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+        String jwt = null;
+        String email = null;
+        UserDetails userDetails = null;
+        UsernamePasswordAuthenticationToken auth = null;
+
+        try {
+            String headerAuth = request.getHeader("Authorization");
+            if (headerAuth != null && headerAuth.startsWith("Bearer ")) {
+                jwt = headerAuth.substring(7);
+            }
+            if (jwt != null) {
+                try {
+                    email = jwtCore.getEmailFromJwt(jwt);
+                } catch (ExpiredJwtException e) {
+                    SecurityContextHolder.clearContext();
+                }
+                if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+                    userDetails = userService.loadUserByUsername(email);
+                    auth = new UsernamePasswordAuthenticationToken(
+                            userDetails,
+                            null,
+                            userDetails.getAuthorities()
+                    );
+                    SecurityContextHolder.getContext().setAuthentication(auth);
+                }
+            }
+        } catch (JwtException | IllegalArgumentException e) {
+            SecurityContextHolder.clearContext();
+        } catch (UsernameNotFoundException e) {
+            SecurityContextHolder.clearContext();
+        }
+        filterChain.doFilter(request, response);
+    }
+}
+package org.example.beingfiraibackend.identity.security;
+
+import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Component;
+import io.jsonwebtoken.Jwts;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+
+@Component
+public class JwtCore {
+    @Value(value = "${security.app.secret}")
+    private String secret;
+    @Value(value = "${security.app.lifetime}")
+    private int lifetime;
+
+    private SecretKey getSigningKey() {
+        return Keys.hmacShaKeyFor(
+                secret.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    public String generateToken(Authentication authentication) {
+        Date now = new Date();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        return Jwts.builder().subject(userDetails.getEmail()).issuedAt(now)
+                .expiration(new Date(now.getTime()+lifetime))
+                .signWith(getSigningKey(),Jwts.SIG.HS256)
+                .compact();
+    }
+
+    public String getEmailFromJwt(String jwt) {
+        return Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(jwt).getPayload().getSubject();
+    }
+}
+    package org.example.beingfiraibackend.identity.security;
+
+    import io.jsonwebtoken.JwtException;
+    import lombok.RequiredArgsConstructor;
+    import org.example.beingfiraibackend.identity.service.UserService;
+    import org.jspecify.annotations.Nullable;
+    import org.springframework.security.authentication.*;
+    import org.springframework.security.core.Authentication;
+    import org.springframework.security.core.AuthenticationException;
+    import org.springframework.security.core.userdetails.UserDetails;
+    import org.springframework.security.core.userdetails.UsernameNotFoundException;
+    import org.springframework.stereotype.Component;
+
+    import java.lang.Object;
+
+    @Component
+    @RequiredArgsConstructor
+    public class JwtAuthentificationProvider implements AuthenticationProvider {
+
+        private final JwtCore jwtCore;
+        private final UserService userService;
+
+
+        @Override
+        public @Nullable Authentication authenticate(Authentication authentication) throws AuthenticationException {
+            if (!(authentication instanceof JwtAuthenticationToken)){
+                throw new BadCredentialsException("Unsupported authentification token");
+            }
+            Object credentials = authentication.getCredentials();
+
+            if (!(credentials instanceof String auth) || auth.isBlank()) {
+                throw new BadCredentialsException("Invalid JWT");
+            }
+            String email;
+            try {
+                email = jwtCore.getEmailFromJwt(auth);
+            } catch (JwtException | IllegalArgumentException e) {
+                throw new BadCredentialsException("Bad Credential", e);
+            }
+            UserDetails user = null;
+            try {
+                user = userService.loadUserByUsername(email);
+            } catch (UsernameNotFoundException e) {
+                throw new BadCredentialsException("Bad Credentials",e);
+            }
+
+            if (!user.isEnabled()) {
+                throw new DisabledException("User account is disabled");
+            }
+            if (!user.isAccountNonLocked()) {
+                throw new LockedException("User account is locked");
+            }
+            if (!user.isAccountNonExpired()) {
+                throw new AccountExpiredException("User account is expired");
+            }
+
+            return new JwtAuthenticationToken(user, user.getAuthorities());
+        }
+
+        @Override
+        public boolean supports(Class<?> authentication) {
+            return JwtAuthenticationToken.class.isAssignableFrom(authentication);
+        }
+    }
+package org.example.beingfiraibackend.identity.security;
+
+import io.jsonwebtoken.lang.Collections;
+import org.jspecify.annotations.Nullable;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+
+public class JwtAuthenticationToken extends AbstractAuthenticationToken {
+
+    private final Object principal;
+    private final String token;
+
+    public JwtAuthenticationToken(String token) {
+        super(Collections.emptyList());
+        this.token = token;
+        this.principal=null;
+    }
+
+    public JwtAuthenticationToken(
+            UserDetails userDetails,
+            Collection<? extends GrantedAuthority> authorities
+    ) {
+        super(authorities);
+        this.principal = userDetails;
+        this.token=null;
+        super.setAuthenticated(true);
+    }
+
+    @Override
+    public @Nullable Object getCredentials() {
+        return token;
+    }
+
+    @Override
+    public @Nullable Object getPrincipal() {
+        return principal;
+    }
+
+    @Override
+    public void setAuthenticated(boolean authenticated) {
+        if(authenticated){
+            throw new IllegalArgumentException(
+                    "Cannot set token to trusted - use constructor instead"
+            );
+        }
+        super.setAuthenticated(false);
+    }
+}
+package org.example.beingfiraibackend.identity.security;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import org.example.beingfiraibackend.identity.entity.User;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+import java.util.List;
+
+@AllArgsConstructor
+@Getter
+public class UserDetailsImpl implements UserDetails {
+
+    private Long id;
+    private String email;
+    private String password;
+    private boolean enabled;
+
+    public static UserDetailsImpl build(User user) {
+        return new UserDetailsImpl(
+                user.getId(),
+                user.getEmail(),
+                user.getPassword(),
+                user.isEnabled()
+        );
+    }
+
+
+    @Override
+    public Collection<? extends GrantedAuthority> getAuthorities() {
+        return List.of();
+    }
+
+    @Override
+    public String getUsername() {
+        return email;
+    }
+
+    @Override
+    public boolean isAccountNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isAccountNonLocked() {
+        return true;
+    }
+
+    @Override
+    public boolean isCredentialsNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return enabled;
+    }
+}
+package org.example.beingfiraibackend.identity.entity;
+
+
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Setter
+@Getter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+@Entity
+@Table(name = "users")
+public class User {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(unique = true,nullable = false)
+    private String email;
+
+    @Column(name = "password_hash",nullable = false)
+    private String password;
+
+    @Column(name = "first_name")
+    private String firstname;
+
+    @Column(name = "last_name")
+    private String lastname;
+
+    private boolean enabled;
+
+}
+package org.example.beingfiraibackend.identity.models.dto;
+
+public record UserResponse(
+        Long id,
+        String email,
+        String first_name,
+        String last_name,
+        boolean enabled
+) {
+}
+package org.example.beingfiraibackend.identity.models.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public record CreateUserRequest(
+        @NotBlank
+        @Email
+        String email,
+
+        @NotBlank
+        @Size(min = 8,max = 72)
+        String password,
+
+        @NotBlank
+        @Size(max = 100)
+        String first_name,
+
+        @NotBlank
+        @Size(max = 100)
+        String last_name
+) {}package org.example.beingfiraibackend.identity.models.request;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+@Data
+public class SignInRequest {
+    @NotBlank
+    @Email
+    private String email;
+    @NotBlank
+    @Size(min = 8, max = 64)
+    private String password;
+}
+package org.example.beingfiraibackend.identity.models.request;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+@Data
+public class SignUpRequest {
+    @NotBlank
+    @Email
+    private String email;
+    @NotBlank
+    @Size(min = 8, max = 64)
+    private String password;
+}
+package org.example.beingfiraibackend.identity.controller;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.security.Principal;
+
+@RestController
+@RequestMapping("/secured")
+public class MainSecurityController {
+
+
+    @GetMapping("/user")
+    public String userAccess(Principal principal) {
+        if(principal==null){
+            return null;
+        }
+        return principal.getName();
+    }
+}
+package org.example.beingfiraibackend.identity.controller;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.models.request.SignInRequest;
+import org.example.beingfiraibackend.identity.models.request.SignUpRequest;
+import org.example.beingfiraibackend.identity.security.JwtCore;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/auth")
+@RequiredArgsConstructor
+public class SecurityController {
+    private final AuthenticationManager authenticationManager;
+    private final JwtCore jwtCore;
+    private final UserService userService;
+
+    @PostMapping("/signup")
+    public ResponseEntity<?> signUp(@Valid @RequestBody SignUpRequest request) {
+        userService.register(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body("User registered successfully");
+    }
+
+    @PostMapping("/signin")
+    public ResponseEntity<?> signIn(@Valid @RequestBody SignInRequest request) {
+        Authentication authentication = null;
+        try {
+            authentication = authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(request.getEmail(),request.getPassword()));
+//            SecurityContextHolder.getContext().setAuthentication(authentication);
+            String jwt = jwtCore.generateToken(authentication);
+            return ResponseEntity.ok(jwt);
+        } catch (AuthenticationException e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid email or password");
+        }
+    }
+
+}
+package org.example.beingfiraibackend.identity.controller;
+
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.entity.User;
+import org.example.beingfiraibackend.identity.models.response.UserResponse;
+import org.example.beingfiraibackend.identity.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/users")
+@RequiredArgsConstructor
+public class UserController {
+    private final UserService userService;
+
+    @GetMapping
+    public ResponseEntity<List<UserResponse>> getAllUsers() {
+        return ResponseEntity.ok(userService.getAllUsers());
+    }
+
+//    @PostMapping
+//    public ResponseEntity<UserResponse> saveNewUser(
+//            @Valid @RequestBody CreateUserRequest request
+//    ) {
+//        UserResponse user = userService.createUser(request);
+//        return ResponseEntity.status(HttpStatus.CREATED).body(user);
+//    }
+}
+package org.example.beingfiraibackend.identity.service;
+
+
+import lombok.RequiredArgsConstructor;
+import org.example.beingfiraibackend.identity.models.request.CreateUserRequest;
+import org.example.beingfiraibackend.identity.models.response.UserResponse;
+import org.example.beingfiraibackend.identity.entity.User;
+import org.example.beingfiraibackend.identity.models.request.SignUpRequest;
+import org.example.beingfiraibackend.identity.repository.UserRepository;
+import org.example.beingfiraibackend.identity.security.UserDetailsImpl;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.Locale;
+
+@Service
+@RequiredArgsConstructor
+public class UserService implements UserDetailsService {
+
+    private final UserRepository repository;
+    private final PasswordEncoder passwordEncoder;
+
+
+    public List<UserResponse> getAllUsers() {
+        return repository.findAll()
+                .stream()
+                .map( user -> new UserResponse(
+                        user.getId(),
+                        user.getEmail(),
+                        user.getFirstname(),
+                        user.getLastname(),
+                        user.isEnabled()
+                ))
+                .toList();
+    }
+
+//    public UserResponse createUser(CreateUserRequest request) {
+//        if (repository.existsByEmail(request.email())) {
+//            throw new ResponseStatusException(
+//                    HttpStatus.CONFLICT,"User with this email already exists"
+//            );
+//        }
+//        User user = new User();
+//        user.setEmail(request.email());
+//        user.setPassword(
+//                passwordEncoder.encode(request.password())
+//        );
+//        user.setFirstname(request.first_name());
+//        user.setLastname(request.last_name());
+//
+//        User savedUser = repository.save(user);
+//
+//        return new UserResponse(
+//                savedUser.getId(),
+//                savedUser.getEmail(),
+//                savedUser.getFirstname(),
+//                savedUser.getLastname(),
+//                savedUser.isEnabled()
+//        );
+//    }
+
+    @Override
+    public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
+        User user = repository.findByEmail(email).orElseThrow(() -> new UsernameNotFoundException(
+                String.format("User with email '%s' not found",email)
+        ));
+        return UserDetailsImpl.build(user);
+    }
+
+    public void register(SignUpRequest request) {
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        if(repository.existsByEmail(email)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"User with this email already exists");
+        }
+        User user = new User();
+        user.setEmail(email);
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
+        user.setEnabled(true);
+
+        repository.save(user);
+    }
+}
+package org.example.beingfiraibackend;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class BeingFirAiBackendApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(BeingFirAiBackendApplication.class, args);
+    }
+
+}
+package org.example.beingfiraibackend.common.exception;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDateTime;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> handleResponseStatusException(
+            ResponseStatusException exception,
+            HttpServletRequest request
+    ) {
+        String path = request.getRequestURI();
+        String queryString = request.getQueryString();
+        String fullPath = (queryString != null) ? path + "?" + queryString : path;
+        ErrorResponse response = new ErrorResponse(LocalDateTime.now(), exception.getStatusCode().value(), exception.getStatusCode().toString(), exception.getReason(), fullPath);
+        return ResponseEntity.status(exception.getStatusCode()).body(response);
+    }
+}
+package org.example.beingfiraibackend.common.exception;
+
+import lombok.Setter;
+import org.springframework.http.HttpStatus;
+
+import java.time.LocalDateTime;
+
+public record ErrorResponse(
+        LocalDateTime timestamp,
+        int status,
+        String reason,
+        String message,
+        String path
+) {
+    public static ErrorResponse of(HttpStatus status, String message, String path) {
+        return new ErrorResponse(
+                LocalDateTime.now(),
+                status.value(),
+                status.getReasonPhrase(),
+                message,
+                path
+        );
+    }
+}
