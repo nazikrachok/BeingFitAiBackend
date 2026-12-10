@@ -67,8 +67,9 @@ public class NutritionService {
                 .stream()
                 .map(mealItem -> new MealItemResponse(
                         mealItem.getId(),
-                        mealItem.getMeal(),
-                        mealItem.getFood(),
+                        mealItem.getMeal().getId(),
+                        mealItem.getFood().getId(),
+                        mealItem.getFood().getName(),
                         mealItem.getQuantityGrams()
                 ))
                 .toList();
