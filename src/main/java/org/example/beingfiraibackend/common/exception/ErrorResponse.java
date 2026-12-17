@@ -1,6 +1,5 @@
 package org.example.beingfiraibackend.common.exception;
 
-import lombok.Setter;
 import org.springframework.http.HttpStatus;
 
 import java.time.LocalDateTime;

@@ -31,4 +31,10 @@ public class User {
 
     private boolean enabled;
 
+    @Column(name = "calories_goal", nullable = false)
+    private Integer caloriesGoal = 2200;
+
+    @Column(name = "water_goal_liters", nullable = false)
+    private Double waterGoalLiters = 2.5;
+
 }
